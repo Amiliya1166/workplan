@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>个人工作安排</title>
+
+    <!-- FullCalendar CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.css" rel="stylesheet">
+
+    <!-- 自定义样式 -->
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <!-- 顶部导航栏 -->
+    <header class="app-header">
+        <div class="header-left">
+            <h1 class="app-title">📋 个人工作安排</h1>
+        </div>
+        <div class="header-right">
+            <button class="btn btn-primary" id="btn-new-task">+ 新建任务</button>
+            <button class="btn btn-outline" id="btn-history">📜 变更日志</button>
+        </div>
+    </header>
+
+    <!-- 主内容区 -->
+    <div class="app-container">
+        <!-- 左侧边栏 -->
+        <aside class="sidebar" id="sidebar">
+            <!-- 冲突面板 -->
+            <div class="panel panel-conflicts" id="panel-conflicts">
+                <h3 class="panel-title">⚠️ 时间冲突 <span class="badge" id="conflict-count">0</span></h3>
+                <div class="panel-body" id="conflict-list">
+                    <p class="empty-hint">暂无冲突</p>
+                </div>
+            </div>
+
+            <!-- 空闲时间面板 -->
+            <div class="panel panel-freetime" id="panel-freetime">
+                <h3 class="panel-title">✅ 空闲时段</h3>
+                <div class="panel-body" id="freetime-list">
+                    <p class="empty-hint">选择日期查看</p>
+                </div>
+            </div>
+
+            <!-- 图例 -->
+            <div class="panel panel-legend">
+                <h3 class="panel-title">分类图例</h3>
+                <div class="panel-body">
+                    <div class="legend-item"><span class="legend-dot" style="background:#4A90D9"></span> 工作</div>
+                    <div class="legend-item"><span class="legend-dot" style="background:#E85D75"></span> 会议</div>
+                    <div class="legend-item"><span class="legend-dot" style="background:#50C878"></span> 个人</div>
+                    <div class="legend-item"><span class="legend-dot" style="background:#8E8E93"></span> 其他</div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 日历主区域 -->
+        <main class="calendar-main">
+            <div id="calendar"></div>
+        </main>
+    </div>
+
+    <!-- 任务编辑模态框 -->
+    <div class="modal-overlay" id="modal-overlay" style="display:none;">
+        <div class="modal" id="task-modal">
+            <div class="modal-header">
+                <h2 id="modal-title">新建任务</h2>
+                <button class="btn-close" id="btn-close-modal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="task-title">任务标题 <span class="required">*</span></label>
+                    <input type="text" id="task-title" class="form-input" placeholder="请输入任务标题" maxlength="100">
+                </div>
+
+                <div class="form-group">
+                    <label for="task-desc">任务描述</label>
+                    <textarea id="task-desc" class="form-input" rows="2" placeholder="可选描述" maxlength="500"></textarea>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group half">
+                        <label for="task-category">分类</label>
+                        <select id="task-category" class="form-input">
+                            <option value="work">💼 工作</option>
+                            <option value="meeting">📞 会议</option>
+                            <option value="personal">👤 个人</option>
+                            <option value="other">📌 其他</option>
+                        </select>
+                    </div>
+                    <div class="form-group half">
+                        <label for="task-status">状态</label>
+                        <select id="task-status" class="form-input">
+                            <option value="pending">待开始</option>
+                            <option value="in_progress">进行中</option>
+                            <option value="completed">已完成</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <div class="form-group half">
+                        <label for="task-start">开始时间 <span class="required">*</span></label>
+                        <input type="datetime-local" id="task-start" class="form-input">
+                    </div>
+                    <div class="form-group half">
+                        <label for="task-end">结束时间 <span class="required">*</span></label>
+                        <input type="datetime-local" id="task-end" class="form-input">
+                    </div>
+                </div>
+
+                <!-- 重复设置 -->
+                <div class="form-group">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="task-recurring">
+                        <span>设置为重复任务</span>
+                    </label>
+                </div>
+                <div class="recurring-options" id="recurring-options" style="display:none;">
+                    <div class="form-row">
+                        <div class="form-group half">
+                            <label for="recur-frequency">重复频率</label>
+                            <select id="recur-frequency" class="form-input">
+                                <option value="daily">每天</option>
+                                <option value="weekly">每周</option>
+                                <option value="monthly">每月</option>
+                            </select>
+                        </div>
+                        <div class="form-group half">
+                            <label for="recur-interval">间隔</label>
+                            <input type="number" id="recur-interval" class="form-input" value="1" min="1" max="12">
+                        </div>
+                    </div>
+
+                    <div class="form-group" id="weekly-days-group">
+                        <label>重复日（周几）</label>
+                        <div class="day-selector" id="day-selector">
+                            <label class="day-chip"><input type="checkbox" value="0"> 一</label>
+                            <label class="day-chip"><input type="checkbox" value="1"> 二</label>
+                            <label class="day-chip"><input type="checkbox" value="2"> 三</label>
+                            <label class="day-chip"><input type="checkbox" value="3"> 四</label>
+                            <label class="day-chip"><input type="checkbox" value="4"> 五</label>
+                            <label class="day-chip"><input type="checkbox" value="5"> 六</label>
+                            <label class="day-chip"><input type="checkbox" value="6"> 日</label>
+                        </div>
+                    </div>
+
+                    <div class="form-group" id="monthly-days-group" style="display:none;">
+                        <label for="recur-month-days">每月几号（逗号分隔）</label>
+                        <input type="text" id="recur-month-days" class="form-input" placeholder="例如: 1,15" maxlength="50">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="recur-end-date">重复结束日期</label>
+                        <input type="date" id="recur-end-date" class="form-input">
+                    </div>
+                </div>
+
+                <!-- 冲突提醒 -->
+                <div class="conflict-alert" id="conflict-alert" style="display:none;">
+                    ⚠️ <span id="conflict-alert-text"></span>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-danger" id="btn-delete-task" style="display:none;">删除任务</button>
+                <div class="modal-actions">
+                    <button class="btn btn-outline" id="btn-cancel">取消</button>
+                    <button class="btn btn-primary" id="btn-save">保存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 变更日志模态框 -->
+    <div class="modal-overlay" id="history-overlay" style="display:none;">
+        <div class="modal modal-large" id="history-modal">
+            <div class="modal-header">
+                <h2>📜 变更日志</h2>
+                <button class="btn-close" id="btn-close-history">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="history-list" id="history-list">
+                    <p class="empty-hint">加载中...</p>
+                </div>
+                <div class="history-pagination" id="history-pagination"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- FullCalendar JS -->
+    <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js"></script>
+    <!-- 主逻辑 -->
+    <script src="/static/js/app.js"></script>
+</body>
+</html>
