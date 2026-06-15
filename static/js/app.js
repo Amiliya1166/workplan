@@ -12,6 +12,16 @@ const CATEGORY_COLORS = {
     personal: '#50C878',
     other: '#8E8E93',
 };
+const PRIORITY_COLORS = {
+    high: '#E85D75',
+    medium: '#F5A623',
+    low: '#8E8E93',
+};
+const PRIORITY_LABELS = {
+    high: '高',
+    medium: '中',
+    low: '低',
+};
 
 // ============================================================
 // 全局状态
@@ -20,6 +30,7 @@ let calendar = null;
 let editingTaskId = null;       // 当前正在编辑的任务 ID（null 表示新建）
 let pendingStartTime = null;    // 从日历点击传入的预设开始时间
 let pendingEndTime = null;      // 从日历点击传入的预设结束时间
+let pendingConflictTaskData = null;  // 冲突待确认的任务数据
 
 // ============================================================
 // DOM 引用
@@ -67,6 +78,18 @@ async function apiGetTasks(start, end) {
     if (start) params.set('start', start);
     if (end) params.set('end', end);
     params.set('include_recurring', 'true');
+
+    // 人员筛选
+    const assignee = $('#assignee-filter').value;
+    if (assignee && assignee !== '__all__') {
+        params.set('assignee', assignee);
+    }
+
+    // 标签筛选
+    const activeTags = getActiveTagFilters();
+    if (activeTags.length > 0) {
+        params.set('tags', activeTags.join(','));
+    }
 
     const res = await fetch(`${API_BASE}/tasks?${params}`);
     const json = await res.json();
@@ -165,26 +188,35 @@ async function fetchEvents(info, successCallback, failureCallback) {
 
         const tasks = await apiGetTasks(startStr, endStr);
 
-        const events = tasks.map(task => ({
-            id: task.id,
-            title: task.title,
-            start: task.start_time,
-            end: task.end_time,
-            backgroundColor: task.color || CATEGORY_COLORS[task.category] || CATEGORY_COLORS.other,
-            borderColor: task.color || CATEGORY_COLORS[task.category] || CATEGORY_COLORS.other,
-            extendedProps: {
-                description: task.description,
-                status: task.status,
-                category: task.category,
-                isRecurring: task.is_recurring,
-                isRecurringInstance: task.is_recurring_instance,
-                recurrenceRule: task.recurrence_rule,
-                templateId: task.template_id,
-            },
-            classNames: [
-                task.is_recurring || task.is_recurring_instance ? 'recurring-event' : '',
-            ].filter(Boolean),
-        }));
+        const events = tasks.map(task => {
+            // 事件标题：带负责人前缀
+            const displayTitle = task.assignee ? `[${task.assignee}] ${task.title}` : task.title;
+
+            return {
+                id: task.id,
+                title: displayTitle,
+                start: task.start_time,
+                end: task.end_time,
+                backgroundColor: task.color || CATEGORY_COLORS[task.category] || CATEGORY_COLORS.other,
+                borderColor: task.color || CATEGORY_COLORS[task.category] || CATEGORY_COLORS.other,
+                extendedProps: {
+                    description: task.description,
+                    status: task.status,
+                    category: task.category,
+                    isRecurring: task.is_recurring,
+                    isRecurringInstance: task.is_recurring_instance,
+                    recurrenceRule: task.recurrence_rule,
+                    templateId: task.template_id,
+                    assignee: task.assignee || '',
+                    priority: task.priority || 'medium',
+                    tags: task.tags || [],
+                },
+                classNames: [
+                    task.is_recurring || task.is_recurring_instance ? 'recurring-event' : '',
+                    'priority-' + (task.priority || 'medium'),
+                ].filter(Boolean),
+            };
+        });
 
         successCallback(events);
     } catch (err) {
@@ -327,6 +359,123 @@ async function loadFreeTime(dateStr) {
 }
 
 // ============================================================
+// 人员列表加载
+// ============================================================
+async function loadAssignees() {
+    try {
+        const res = await fetch(`${API_BASE}/assignees`);
+        const json = await res.json();
+        if (!json.success) return;
+
+        const assignees = json.data;
+
+        // 更新筛选下拉框
+        const filter = $('#assignee-filter');
+        const currentValue = filter.value;
+        filter.innerHTML = '<option value="__all__">👥 全部人员</option>';
+        assignees.forEach(a => {
+            filter.innerHTML += `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`;
+        });
+        filter.value = currentValue;
+
+        // 更新表单 datalist
+        const datalist = $('#assignee-list');
+        datalist.innerHTML = assignees.map(a => `<option value="${escapeHtml(a)}">`).join('');
+    } catch (err) {
+        console.error('加载人员列表失败:', err);
+    }
+}
+
+// ============================================================
+// 标签筛选
+// ============================================================
+function getActiveTagFilters() {
+    const tags = [];
+    $$('#tag-filter input:checked').forEach(cb => tags.push(cb.value));
+    return tags;
+}
+
+function initTagSelector() {
+    // 表单标签 chip 点击切换
+    $$('#tag-selector .tag-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+            const cb = chip.querySelector('input');
+            cb.checked = !cb.checked;
+            chip.classList.toggle('active', cb.checked);
+        });
+    });
+
+    // 自定义标签输入（回车创建）
+    $('#tag-custom-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            const val = e.target.value.trim();
+            if (val && !document.querySelector(`#tag-selector [data-tag="${escapeHtml(val)}"]`)) {
+                addTagChip(val, true);
+            }
+            e.target.value = '';
+        }
+    });
+
+    // 侧边栏筛选芯片
+    $$('#tag-filter .tag-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+            const cb = chip.querySelector('input');
+            cb.checked = !cb.checked;
+            chip.classList.toggle('active', cb.checked);
+            // 刷新日历以应用筛选
+            if (calendar) calendar.refetchEvents();
+        });
+    });
+}
+
+function addTagChip(tagName, checked) {
+    const chip = document.createElement('label');
+    chip.className = 'tag-chip' + (checked ? ' active' : '');
+    chip.dataset.tag = tagName;
+    chip.innerHTML = `<input type="checkbox" value="${escapeHtml(tagName)}"${checked ? ' checked' : ''}> ${escapeHtml(tagName)}`;
+    chip.addEventListener('click', () => {
+        const cb = chip.querySelector('input');
+        cb.checked = !cb.checked;
+        chip.classList.toggle('active', cb.checked);
+    });
+    $('#tag-custom-input').before(chip);
+}
+
+function getSelectedTags() {
+    const tags = [];
+    $$('#tag-selector input[type="checkbox"]:checked').forEach(cb => tags.push(cb.value));
+    return tags;
+}
+
+function setSelectedTags(tags) {
+    // 清除所有选中
+    $$('#tag-selector .tag-chip').forEach(chip => {
+        const cb = chip.querySelector('input');
+        cb.checked = false;
+        chip.classList.remove('active');
+    });
+
+    // 删除所有自定义 chip（保留预定义）
+    $$('#tag-selector .tag-chip').forEach(chip => {
+        const tagVal = chip.dataset.tag;
+        if (tagVal !== '工作' && tagVal !== '生活') {
+            chip.remove();
+        }
+    });
+
+    (tags || []).forEach(tag => {
+        const chip = document.querySelector(`#tag-selector [data-tag="${escapeHtml(tag)}"]`);
+        if (chip) {
+            chip.querySelector('input').checked = true;
+            chip.classList.add('active');
+        } else {
+            addTagChip(tag, true);
+        }
+    });
+}
+
+// ============================================================
 // 任务模态框
 // ============================================================
 function openTaskModal(taskId) {
@@ -368,6 +517,9 @@ function resetForm() {
     $('#task-end').value = '';
     $('#task-category').value = 'work';
     $('#task-status').value = 'pending';
+    $('#task-priority').value = 'medium';
+    $('#task-assignee').value = '';
+    setSelectedTags([]);
     $('#task-recurring').checked = false;
     $('#recurring-options').style.display = 'none';
     $('#recur-frequency').value = 'weekly';
@@ -375,7 +527,8 @@ function resetForm() {
     $('#recur-end-date').value = '';
     $('#recur-month-days').value = '';
     $$('#day-selector input').forEach(cb => cb.checked = false);
-    $('#conflict-alert').style.display = 'none';
+    hideConflictBlock();
+    pendingConflictTaskData = null;
 }
 
 async function loadTaskToForm(taskId) {
@@ -391,6 +544,9 @@ async function loadTaskToForm(taskId) {
         $('#task-end').value = isoToInput(task.end_time);
         $('#task-category').value = task.category || 'work';
         $('#task-status').value = task.status || 'pending';
+        $('#task-priority').value = task.priority || 'medium';
+        $('#task-assignee').value = task.assignee || '';
+        setSelectedTags(task.tags || []);
 
         // 重复设置
         if (task.is_recurring && task.recurrence_rule) {
@@ -450,6 +606,9 @@ async function saveTask() {
         category: $('#task-category').value,
         status: $('#task-status').value,
         color: CATEGORY_COLORS[$('#task-category').value],
+        priority: $('#task-priority').value,
+        assignee: $('#task-assignee').value.trim(),
+        tags: getSelectedTags(),
         is_recurring: $('#task-recurring').checked ? 1 : 0,
     };
 
@@ -496,17 +655,50 @@ async function saveTask() {
         // 保存前检查冲突
         const conflictCheck = await checkTaskConflicts(taskData);
         if (conflictCheck.hasConflict) {
+            // 阻止直接保存，显示冲突确认按钮
+            pendingConflictTaskData = taskData;
             $('#conflict-alert').style.display = 'block';
             $('#conflict-alert-text').textContent = conflictCheck.message;
-            // 仍然允许保存，但给出警告
+            $('#conflict-actions').style.display = 'flex';
+            $('#btn-save').style.display = 'none';
+            return;  // 等待用户决策
         }
 
-        await apiSaveTask(taskData);
-        closeTaskModal();
-        calendar.refetchEvents();
+        // 无冲突：直接保存
+        await doSaveTask(taskData);
     } catch (err) {
         alert('保存失败: ' + err.message);
     }
+}
+
+async function doSaveTask(taskData) {
+    try {
+        await apiSaveTask(taskData);
+        closeTaskModal();
+        calendar.refetchEvents();
+        loadAssignees();  // 刷新人员列表
+    } catch (err) {
+        alert('保存失败: ' + err.message);
+    }
+}
+
+function confirmConflictSave() {
+    hideConflictBlock();
+    if (pendingConflictTaskData) {
+        doSaveTask(pendingConflictTaskData);
+        pendingConflictTaskData = null;
+    }
+}
+
+function cancelConflictSave() {
+    hideConflictBlock();
+    pendingConflictTaskData = null;
+}
+
+function hideConflictBlock() {
+    $('#conflict-alert').style.display = 'none';
+    $('#conflict-actions').style.display = 'none';
+    $('#btn-save').style.display = 'inline-flex';
 }
 
 /**
@@ -660,6 +852,15 @@ function bindEvents() {
         if (e.target === $('#history-overlay')) closeHistoryModal();
     });
 
+    // 冲突确认按钮
+    $('#btn-conflict-force').addEventListener('click', confirmConflictSave);
+    $('#btn-conflict-cancel').addEventListener('click', cancelConflictSave);
+
+    // 人员筛选器
+    $('#assignee-filter').addEventListener('change', () => {
+        if (calendar) calendar.refetchEvents();
+    });
+
     // ESC 关闭模态框
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -675,6 +876,8 @@ function bindEvents() {
 function init() {
     initCalendar();
     bindEvents();
+    loadAssignees();
+    initTagSelector();
     console.log('📋 个人工作安排软件已就绪');
 }
 

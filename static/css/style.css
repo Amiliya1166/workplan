@@ -526,6 +526,118 @@ body {
     font-size: 13px;
 }
 
+/* --- 标签选择器 --- */
+.tag-selector {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+}
+
+.tag-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    user-select: none;
+}
+
+.tag-chip.active {
+    background: var(--primary);
+    color: white;
+    border-color: var(--primary);
+}
+
+.tag-chip input {
+    display: none;
+}
+
+.tag-custom-input {
+    border: 1px dashed var(--border);
+    border-radius: 16px;
+    padding: 4px 10px;
+    font-size: 12px;
+    width: 110px;
+    outline: none;
+    background: var(--surface);
+}
+
+.tag-custom-input:focus {
+    border-color: var(--primary);
+}
+
+/* --- 人员筛选器 --- */
+.assignee-filter {
+    margin-right: 8px;
+}
+
+.filter-select {
+    width: auto;
+    min-width: 130px;
+    padding: 6px 10px;
+    font-size: 13px;
+}
+
+/* --- 优先级指示器 --- */
+.fc-event.priority-high {
+    border-left: 3px solid #E85D75 !important;
+}
+
+.fc-event.priority-medium {
+    border-left: 3px solid #F5A623 !important;
+}
+
+.fc-event.priority-low {
+    border-left: 3px solid #8E8E93 !important;
+}
+
+/* --- 冲突操作按钮 --- */
+.conflict-alert {
+    background: #FFF3CD;
+    border: 2px solid #FFE69C;
+    border-radius: 8px;
+    padding: 12px 16px;
+    color: #856404;
+    font-size: 13px;
+    font-weight: 500;
+    margin-bottom: 14px;
+}
+
+.conflict-alert-content {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.conflict-alert-icon {
+    font-size: 18px;
+    flex-shrink: 0;
+}
+
+.conflict-actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+.btn-sm {
+    padding: 6px 14px;
+    font-size: 12px;
+}
+
 /* --- 响应式 --- */
 @media (max-width: 768px) {
     .sidebar {

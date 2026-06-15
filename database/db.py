@@ -35,6 +35,9 @@ def init_db():
             color TEXT DEFAULT '',
             is_recurring INTEGER DEFAULT 0,
             recurrence_rule TEXT DEFAULT NULL,
+            assignee TEXT DEFAULT '',
+            priority TEXT DEFAULT 'medium',
+            tags TEXT DEFAULT '[]',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
@@ -68,7 +71,35 @@ def init_db():
 
     conn.commit()
     conn.close()
+
+    # 运行迁移（兼容旧数据库）
+    migrate_db()
+
     print(f"[DB] 数据库初始化完成: {DATABASE_PATH}")
+
+
+def migrate_db():
+    """数据库迁移：为旧数据库添加新增列"""
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    # 检查已有列，仅对缺失列执行 ALTER TABLE
+    cursor.execute("PRAGMA table_info(tasks)")
+    existing_columns = {row[1] for row in cursor.fetchall()}
+
+    new_columns = [
+        ('assignee', "TEXT DEFAULT ''"),
+        ('priority', "TEXT DEFAULT 'medium'"),
+        ('tags', "TEXT DEFAULT '[]'"),
+    ]
+
+    for col_name, col_def in new_columns:
+        if col_name not in existing_columns:
+            cursor.execute(f"ALTER TABLE tasks ADD COLUMN {col_name} {col_def}")
+            print(f"[DB] 迁移：添加列 tasks.{col_name}")
+
+    conn.commit()
+    conn.close()
 
 
 if __name__ == '__main__':

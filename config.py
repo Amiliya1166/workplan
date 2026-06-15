@@ -33,3 +33,19 @@ CATEGORY_COLORS = {
     'personal': '#50C878',
     'other': '#8E8E93',
 }
+
+# 任务优先级配置
+PRIORITY_LEVELS = {
+    'high': '高',
+    'medium': '中',
+    'low': '低',
+}
+
+PRIORITY_COLORS = {
+    'high': '#E85D75',    # 红色 — 紧急
+    'medium': '#F5A623',  # 橙色 — 中等
+    'low': '#8E8E93',     # 灰色 — 低
+}
+
+# 默认标签
+DEFAULT_TAGS = ['工作', '生活']

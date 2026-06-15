@@ -96,6 +96,9 @@ def generate_recurring_instances(task, range_start, range_end):
                     'color': task['color'],
                     'is_recurring_instance': True,
                     'template_id': task['id'],
+                    'assignee': task.get('assignee', ''),
+                    'priority': task.get('priority', 'medium'),
+                    'tags': task.get('tags', '[]'),
                 })
             cursor += delta
 
@@ -126,6 +129,9 @@ def generate_recurring_instances(task, range_start, range_end):
                         'color': task['color'],
                         'is_recurring_instance': True,
                         'template_id': task['id'],
+                        'assignee': task.get('assignee', ''),
+                        'priority': task.get('priority', 'medium'),
+                        'tags': task.get('tags', '[]'),
                     })
             week_start += timedelta(days=7 * interval)
 
@@ -156,6 +162,9 @@ def generate_recurring_instances(task, range_start, range_end):
                             'color': task['color'],
                             'is_recurring_instance': True,
                             'template_id': task['id'],
+                            'assignee': task.get('assignee', ''),
+                            'priority': task.get('priority', 'medium'),
+                            'tags': task.get('tags', '[]'),
                         })
                 except ValueError:
                     continue

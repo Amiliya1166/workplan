@@ -10,13 +10,21 @@ def dict_from_row(row):
     if not row:
         return None
     d = dict(row)
+    import json
     # 处理 recurrence_rule JSON 字符串
     if d.get('recurrence_rule') and isinstance(d['recurrence_rule'], str):
-        import json
         try:
             d['recurrence_rule'] = json.loads(d['recurrence_rule'])
         except json.JSONDecodeError:
             d['recurrence_rule'] = None
+    # 处理 tags JSON 字符串
+    if d.get('tags') and isinstance(d['tags'], str):
+        try:
+            d['tags'] = json.loads(d['tags'])
+        except json.JSONDecodeError:
+            d['tags'] = []
+    elif not d.get('tags'):
+        d['tags'] = []
     return d
 
 
@@ -79,8 +87,9 @@ def create_task(data):
 
     cursor.execute('''
         INSERT INTO tasks (title, description, start_time, end_time,
-                          status, category, color, is_recurring, recurrence_rule)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                          status, category, color, is_recurring, recurrence_rule,
+                          assignee, priority, tags)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (
         title,
         data.get('description', ''),
@@ -91,6 +100,9 @@ def create_task(data):
         data.get('color', ''),
         data.get('is_recurring', 0),
         data.get('recurrence_rule'),
+        data.get('assignee', ''),
+        data.get('priority', 'medium'),
+        data.get('tags', '[]'),
     ))
 
     task_id = cursor.lastrowid
@@ -120,6 +132,9 @@ def update_task(task_id, data):
         'color': data.get('color', existing['color']),
         'is_recurring': data.get('is_recurring', existing['is_recurring']),
         'recurrence_rule': data.get('recurrence_rule', existing['recurrence_rule']),
+        'assignee': data.get('assignee', existing.get('assignee', '')),
+        'priority': data.get('priority', existing.get('priority', 'medium')),
+        'tags': data.get('tags', existing.get('tags', '[]')),
         'updated_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
     }
 
@@ -164,6 +179,31 @@ def register_task_routes(app):
 
         try:
             tasks = get_tasks(start=start, end=end, include_recurring=include_recurring)
+
+            # --- 额外筛选（在内存中完成，因 get_tasks 使用动态条件不便扩展） ---
+
+            # 按负责人筛选（支持逗号分隔多值）
+            assignee = request.args.get('assignee', '').strip()
+            if assignee and assignee != '__all__':
+                names = [n.strip() for n in assignee.split(',') if n.strip()]
+                if names:
+                    tasks = [t for t in tasks if t.get('assignee', '') in names]
+
+            # 按优先级筛选
+            priority = request.args.get('priority', '').strip()
+            if priority and priority in ('high', 'medium', 'low'):
+                tasks = [t for t in tasks if t.get('priority') == priority]
+
+            # 按标签筛选（支持逗号分隔多值，OR 逻辑）
+            tags_filter = request.args.get('tags', '').strip()
+            if tags_filter:
+                tag_list = [t.strip() for t in tags_filter.split(',') if t.strip()]
+                if tag_list:
+                    tasks = [
+                        t for t in tasks
+                        if any(tag in (t.get('tags') or []) for tag in tag_list)
+                    ]
+
             return jsonify({'success': True, 'data': tasks})
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500
@@ -193,6 +233,11 @@ def register_task_routes(app):
                 import json
                 data['recurrence_rule'] = json.dumps(data['recurrence_rule'], ensure_ascii=False)
 
+            # 处理 tags JSON
+            if data.get('tags') and isinstance(data['tags'], list):
+                import json
+                data['tags'] = json.dumps(data['tags'], ensure_ascii=False)
+
             task = create_task(data)
             log_action(task['id'], task['title'], 'CREATE', {'new': task})
             return jsonify({'success': True, 'data': task}), 201
@@ -219,6 +264,11 @@ def register_task_routes(app):
                 import json
                 data['recurrence_rule'] = json.dumps(data['recurrence_rule'], ensure_ascii=False)
 
+            # 处理 tags JSON
+            if data.get('tags') and isinstance(data['tags'], list):
+                import json
+                data['tags'] = json.dumps(data['tags'], ensure_ascii=False)
+
             task = update_task(task_id, data)
 
             # 计算变更内容
@@ -242,5 +292,23 @@ def register_task_routes(app):
             delete_task(task_id)
             log_action(old_task['id'], old_task['title'], 'DELETE', {'deleted': old_task})
             return jsonify({'success': True, 'data': old_task})
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+
+    @app.route('/api/assignees', methods=['GET'])
+    def api_get_assignees():
+        """获取所有人员列表"""
+        try:
+            conn = get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT DISTINCT assignee FROM tasks "
+                "WHERE assignee IS NOT NULL AND assignee != '' "
+                "ORDER BY assignee"
+            )
+            rows = cursor.fetchall()
+            conn.close()
+            assignees = [row[0] for row in rows]
+            return jsonify({'success': True, 'data': assignees})
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500

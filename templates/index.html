@@ -18,6 +18,11 @@
             <h1 class="app-title">📋 个人工作安排</h1>
         </div>
         <div class="header-right">
+            <div class="assignee-filter" id="assignee-filter-wrapper">
+                <select id="assignee-filter" class="form-input filter-select">
+                    <option value="__all__">👥 全部人员</option>
+                </select>
+            </div>
             <button class="btn btn-primary" id="btn-new-task">+ 新建任务</button>
             <button class="btn btn-outline" id="btn-history">📜 变更日志</button>
         </div>
@@ -40,6 +45,21 @@
                 <h3 class="panel-title">✅ 空闲时段</h3>
                 <div class="panel-body" id="freetime-list">
                     <p class="empty-hint">选择日期查看</p>
+                </div>
+            </div>
+
+            <!-- 标签筛选面板 -->
+            <div class="panel panel-tags" id="panel-tags">
+                <h3 class="panel-title">🏷️ 标签筛选</h3>
+                <div class="panel-body">
+                    <div class="tag-filter" id="tag-filter">
+                        <label class="tag-chip" data-tag="工作">
+                            <input type="checkbox" value="工作"> 工作
+                        </label>
+                        <label class="tag-chip" data-tag="生活">
+                            <input type="checkbox" value="生活"> 生活
+                        </label>
+                    </div>
                 </div>
             </div>
 
@@ -110,6 +130,35 @@
                     </div>
                 </div>
 
+                <div class="form-row">
+                    <div class="form-group half">
+                        <label for="task-priority">优先级</label>
+                        <select id="task-priority" class="form-input">
+                            <option value="high">🔴 高</option>
+                            <option value="medium" selected>🟡 中</option>
+                            <option value="low">⚪ 低</option>
+                        </select>
+                    </div>
+                    <div class="form-group half">
+                        <label for="task-assignee">负责人</label>
+                        <input type="text" id="task-assignee" class="form-input" placeholder="输入姓名" maxlength="50" list="assignee-list">
+                        <datalist id="assignee-list"></datalist>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label>标签</label>
+                    <div class="tag-selector" id="tag-selector">
+                        <label class="tag-chip" data-tag="工作">
+                            <input type="checkbox" value="工作"> 工作
+                        </label>
+                        <label class="tag-chip" data-tag="生活">
+                            <input type="checkbox" value="生活"> 生活
+                        </label>
+                        <input type="text" id="tag-custom-input" class="tag-custom-input" placeholder="+ 自定义标签" maxlength="20">
+                    </div>
+                </div>
+
                 <!-- 重复设置 -->
                 <div class="form-group">
                     <label class="checkbox-label">
@@ -159,7 +208,14 @@
 
                 <!-- 冲突提醒 -->
                 <div class="conflict-alert" id="conflict-alert" style="display:none;">
-                    ⚠️ <span id="conflict-alert-text"></span>
+                    <div class="conflict-alert-content">
+                        <span class="conflict-alert-icon">⚠️</span>
+                        <span id="conflict-alert-text"></span>
+                    </div>
+                    <div class="conflict-actions" id="conflict-actions" style="display:none;">
+                        <button class="btn btn-outline btn-sm" id="btn-conflict-cancel">取消</button>
+                        <button class="btn btn-danger btn-sm" id="btn-conflict-force">忽略冲突并保存</button>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">
