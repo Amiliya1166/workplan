@@ -211,6 +211,8 @@ function initCalendar() {
         allDaySlot: false,
         slotMinTime: '06:00:00',
         slotMaxTime: '22:00:00',
+        slotDuration: '00:30:00',
+        slotEventOverlap: false,      // ★ 任务不重叠，占满列宽，边框更显眼
         height: '100%',
         nowIndicator: true,
 
