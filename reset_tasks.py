@@ -2,6 +2,8 @@
 import os
 import sys
 import socket
+import subprocess
+import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, 'data')
@@ -19,6 +21,34 @@ def is_flask_running(port=5000):
         return False
 
 
+def kill_flask(port=5000):
+    """查找并终止占用指定端口的 Flask 进程"""
+    killed = False
+    try:
+        result = subprocess.run(
+            ['netstat', '-ano'],
+            capture_output=True, text=True, timeout=10
+        )
+        for line in result.stdout.split('\n'):
+            if f':{port}' in line and 'LISTENING' in line:
+                parts = line.split()
+                pid = parts[-1]
+                print(f'  正在终止进程 (PID: {pid})...')
+                kill_result = subprocess.run(
+                    ['taskkill', '/F', '/PID', pid],
+                    capture_output=True, text=True, timeout=10
+                )
+                if kill_result.returncode == 0:
+                    print(f'  [OK] 已终止 Flask 服务 (PID: {pid})')
+                    killed = True
+                else:
+                    print(f'  [ERROR] 无法终止进程: {kill_result.stderr.strip()}')
+                time.sleep(0.5)
+    except Exception as e:
+        print(f'  [ERROR] 终止进程时出错: {e}')
+    return killed
+
+
 def main():
     # 检查 Flask 是否在运行
     if is_flask_running():
@@ -27,14 +57,36 @@ def main():
         print('  [WARN] 检测到 Flask 服务正在运行！')
         print('=' * 52)
         print()
-        print('  请先关闭 Flask 服务（关闭 start.bat 窗口），')
-        print('  然后再运行本重置脚本。')
+        print('  正在运行的 Flask 实例会占用数据库文件，')
+        print('  可能导致重置失败或数据损坏。')
         print()
-        print('  如果在服务运行时强制重置数据库，')
-        print('  会导致运行中的服务出现异常。')
-        print()
-        input('  按回车键退出...')
-        return
+        choice = input('  是否终止 Flask 服务并继续重置？[Y/n]: ').strip().lower()
+
+        if choice in ('', 'y', 'yes'):
+            print()
+            if kill_flask():
+                # 再确认端口已释放
+                if is_flask_running():
+                    print()
+                    print('  [ERROR] 端口仍被占用，无法继续')
+                    print('  请手动关闭 Flask 服务后重试')
+                    print()
+                    input('  按回车键退出...')
+                    return
+            else:
+                print()
+                print('  [ERROR] 无法自动终止 Flask 服务')
+                print('  请手动关闭 Flask 窗口后重试')
+                print()
+                input('  按回车键退出...')
+                return
+        else:
+            print()
+            print('  已取消。请先手动关闭 Flask 服务（关闭 start.bat 窗口），')
+            print('  然后再运行本重置脚本。')
+            print()
+            input('  按回车键退出...')
+            return
 
     print()
     print('=' * 52)
