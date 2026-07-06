@@ -88,7 +88,15 @@ python app.py
 
 然后在浏览器中打开 **http://127.0.0.1:5000** 🎉
 
-> `start.bat` 会自动检查 Python 环境、安装依赖、启动服务并打开浏览器。
+> `start.bat` 会自动检查 Python 环境、安装依赖、启动服务，**等待服务就绪后**自动打开浏览器。
+
+### 重置数据
+
+```bash
+# 双击 reset_tasks.bat 清空所有任务和变更日志
+reset_tasks.bat
+```
+> 输入 `YES` 确认后删除数据库文件，下次启动自动重建空库。
 
 ---
 
@@ -99,7 +107,10 @@ workplan/
 ├── app.py                    # Flask 应用入口
 ├── config.py                 # 全部配置项（端口、时间段、颜色等）
 ├── requirements.txt          # 依赖：flask
-├── start.bat                 # Windows 一键启动脚本
+├── start.bat                 # Windows 一键启动脚本（纯 ASCII）
+├── start.py                  # 启动逻辑：就绪检测 + 延迟打开浏览器
+├── reset_tasks.bat           # 数据重置脚本（纯 ASCII）
+├── reset_tasks.py            # 重置逻辑：清空数据库 + WAL 清理
 ├── README.md                 # 本文件
 ├── database/
 │   └── db.py                 # SQLite 连接管理 + 自动建表 + 数据库迁移
