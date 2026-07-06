@@ -260,12 +260,13 @@ def detect_conflicts(start, end):
     return conflicts
 
 
-def find_free_time(date_str, work_start=None, work_end=None):
+def find_free_time(date_str, work_start=None, work_end=None, tasks=None):
     """
     查找指定日期的空闲时间段
     :param date_str: 日期字符串 (YYYY-MM-DD)
     :param work_start: 工作开始小时（可选，默认使用配置）
     :param work_end: 工作结束小时（可选，默认使用配置）
+    :param tasks: 可选，传入预筛选的任务列表（用于按人员计算空闲时间）
     :return: 空闲时段列表
     """
     if work_start is None:
@@ -275,7 +276,6 @@ def find_free_time(date_str, work_start=None, work_end=None):
 
     date = parse_datetime(date_str)
     if not date:
-        # 可能只是日期
         try:
             date = datetime.strptime(date_str, '%Y-%m-%d')
         except ValueError:
@@ -284,11 +284,11 @@ def find_free_time(date_str, work_start=None, work_end=None):
     day_start = date.replace(hour=work_start, minute=0, second=0, microsecond=0)
     day_end = date.replace(hour=work_end, minute=0, second=0, microsecond=0)
 
-    # 获取当天的所有任务（使用空格格式与数据库一致）
-    range_start = day_start.strftime('%Y-%m-%d %H:%M:%S')
-    range_end = day_end.strftime('%Y-%m-%d %H:%M:%S')
-
-    tasks = get_all_tasks_in_range(range_start, range_end)
+    # 使用传入的任务列表，或获取当天所有任务
+    if tasks is None:
+        range_start = day_start.strftime('%Y-%m-%d %H:%M:%S')
+        range_end = day_end.strftime('%Y-%m-%d %H:%M:%S')
+        tasks = get_all_tasks_in_range(range_start, range_end)
 
     # 过滤当天的任务并转换为时间段
     occupied = []
@@ -296,7 +296,6 @@ def find_free_time(date_str, work_start=None, work_end=None):
         s = parse_datetime(t['start_time'])
         e = parse_datetime(t['end_time'])
         if s and e:
-            # 裁剪到工作时段内
             s = max(s, day_start)
             e = min(e, day_end)
             if s < e:
@@ -326,7 +325,6 @@ def find_free_time(date_str, work_start=None, work_end=None):
             })
         cursor = max(cursor, e)
 
-    # 最后一个任务到下班时间
     if cursor < day_end:
         gap_minutes = int((day_end - cursor).total_seconds() / 60)
         free_slots.append({
@@ -395,5 +393,71 @@ def register_scheduler_routes(app):
             tasks = get_tasks(include_recurring=True)
             recurring = [t for t in tasks if t.get('is_recurring')]
             return jsonify({'success': True, 'data': recurring})
+        except Exception as e:
+            return jsonify({'success': False, 'error': str(e)}), 500
+
+    @app.route('/api/compare', methods=['GET'])
+    def api_compare():
+        """人员时间比较：获取多人的日程和空闲时段"""
+        assignees_str = request.args.get('assignees', '')
+        date_str = request.args.get('date', '')
+
+        if not assignees_str or not date_str:
+            return jsonify({'success': False, 'error': '请提供 assignees 和 date 参数'}), 400
+
+        names = [n.strip() for n in assignees_str.split(',') if n.strip()]
+        if not names:
+            return jsonify({'success': False, 'error': '请提供至少一个人员姓名'}), 400
+
+        try:
+            # 解析日期，构建当天范围
+            day_start = f"{date_str} 00:00:00"
+            day_end = f"{date_str} 23:59:59"
+
+            # 获取当天所有任务
+            all_tasks = get_all_tasks_in_range(day_start, day_end)
+
+            # 按人员分组
+            result = []
+            color_palette = [
+                '#00c6ff', '#7c5cfc', '#ff6b6b', '#2ed573', '#ffa502',
+                '#ff6ec7', '#00d2a0', '#ffd93d', '#6c5ce7', '#a29bfe',
+                '#48dbfb', '#ff9ff3', '#feca57', '#54a0ff', '#5f27cd',
+            ]
+
+            for idx, name in enumerate(names):
+                # 筛选该人员的任务
+                person_tasks = [
+                    t for t in all_tasks
+                    if t.get('assignee', '') == name
+                    and not t.get('is_recurring')  # 排除重复模板本身
+                ]
+
+                # 计算该人员的空闲时段（仅基于该人员的任务）
+                free_slots = find_free_time(date_str, tasks=person_tasks)
+
+                # 计算忙碌/空闲时长
+                busy_minutes = sum(
+                    int((parse_datetime(t['end_time']) - parse_datetime(t['start_time'])).total_seconds() / 60)
+                    for t in person_tasks
+                    if parse_datetime(t['start_time']) and parse_datetime(t['end_time'])
+                )
+                work_total = (WORK_END_HOUR - WORK_START_HOUR) * 60
+                free_minutes = max(0, work_total - busy_minutes)
+
+                result.append({
+                    'name': name,
+                    'color': color_palette[idx % len(color_palette)],
+                    'tasks': person_tasks,
+                    'free_slots': free_slots,
+                    'busy_minutes': busy_minutes,
+                    'free_minutes': free_minutes,
+                    'task_count': len(person_tasks),
+                })
+
+            return jsonify({'success': True, 'data': {
+                'date': date_str,
+                'assignees': result,
+            }})
         except Exception as e:
             return jsonify({'success': False, 'error': str(e)}), 500

@@ -1,5 +1,6 @@
 /**
- * 个人工作安排软件 — 前端主逻辑
+ * 个人工作安排软件 — 前端主逻辑 v2.2
+ * 新增：拖拽调整、多人比较、科技风 UI
  */
 
 // ============================================================
@@ -7,30 +8,43 @@
 // ============================================================
 const API_BASE = '/api';
 const CATEGORY_COLORS = {
-    work: '#4A90D9',
-    meeting: '#E85D75',
-    personal: '#50C878',
-    other: '#8E8E93',
+    work: '#3388ff',
+    meeting: '#f87171',
+    personal: '#34d399',
+    other: '#94a3b8',
 };
 const PRIORITY_COLORS = {
-    high: '#E85D75',
-    medium: '#F5A623',
-    low: '#8E8E93',
+    high: '#f87171',
+    medium: '#fbbf24',
+    low: '#64748b',
 };
 const PRIORITY_LABELS = {
     high: '高',
     medium: '中',
     low: '低',
 };
+/** 人员专属颜色调色板 */
+const ASSIGNEE_COLORS = [
+    '#00c6ff', '#7c5cfc', '#ff6b6b', '#2ed573', '#ffa502',
+    '#ff6ec7', '#00d2a0', '#ffd93d', '#6c5ce7', '#a29bfe',
+    '#48dbfb', '#ff9ff3', '#feca57', '#54a0ff', '#5f27cd',
+];
 
 // ============================================================
 // 全局状态
 // ============================================================
 let calendar = null;
-let editingTaskId = null;       // 当前正在编辑的任务 ID（null 表示新建）
-let pendingStartTime = null;    // 从日历点击传入的预设开始时间
-let pendingEndTime = null;      // 从日历点击传入的预设结束时间
-let pendingConflictTaskData = null;  // 冲突待确认的任务数据
+let editingTaskId = null;
+let pendingStartTime = null;
+let pendingEndTime = null;
+let pendingConflictTaskData = null;
+
+/** 当前选中的多个人员名单 */
+let selectedAssignees = [];
+/** 所有已知人员列表 */
+let allAssignees = [];
+/** 人员 → 颜色映射 */
+let assigneeColorMap = {};
 
 // ============================================================
 // DOM 引用
@@ -43,7 +57,6 @@ const $$ = (sel) => document.querySelectorAll(sel);
 // ============================================================
 function formatDateTime(isoStr) {
     if (!isoStr) return '';
-    // 将 ISO 格式转为 YYYY-MM-DDTHH:MM 格式（datetime-local input 需要）
     return isoStr.replace(' ', 'T').substring(0, 16);
 }
 
@@ -54,20 +67,45 @@ function formatDisplay(dt) {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/**
- * 将 datetime-local input 值转为后端需要的格式
- */
+function formatTimeOnly(dt) {
+    if (!dt) return '';
+    const d = new Date(dt);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function inputToISO(inputVal) {
     if (!inputVal) return '';
     return inputVal.replace('T', ' ') + ':00';
 }
 
-/**
- * 将后端日期时间转为 datetime-local input 值
- */
 function isoToInput(isoStr) {
     if (!isoStr) return '';
     return isoStr.replace(' ', 'T').substring(0, 16);
+}
+
+function escapeHtml(str) {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+}
+
+// ============================================================
+// Toast 通知
+// ============================================================
+function showToast(message, type = 'info') {
+    const container = $('#toast-container');
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.innerHTML = `<span>${type === 'success' ? '✅' : type === 'warning' ? '⚠️' : type === 'error' ? '❌' : 'ℹ️'}</span> ${escapeHtml(message)}`;
+    container.appendChild(toast);
+
+    // 3秒后自动移除
+    setTimeout(() => {
+        if (toast.parentNode) {
+            toast.remove();
+        }
+    }, 3000);
 }
 
 // ============================================================
@@ -79,10 +117,9 @@ async function apiGetTasks(start, end) {
     if (end) params.set('end', end);
     params.set('include_recurring', 'true');
 
-    // 人员筛选
-    const assignee = $('#assignee-filter').value;
-    if (assignee && assignee !== '__all__') {
-        params.set('assignee', assignee);
+    // 人员筛选（支持多人）
+    if (selectedAssignees.length > 0) {
+        params.set('assignee', selectedAssignees.join(','));
     }
 
     // 标签筛选
@@ -141,6 +178,14 @@ async function apiGetHistory(page = 1) {
     return json.data;
 }
 
+async function apiCompare(assignees, date) {
+    const params = new URLSearchParams({ assignees: assignees.join(','), date });
+    const res = await fetch(`${API_BASE}/compare?${params}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+    return json.data;
+}
+
 // ============================================================
 // 日历初始化
 // ============================================================
@@ -165,14 +210,29 @@ function initCalendar() {
         slotMaxTime: '22:00:00',
         height: '100%',
         nowIndicator: true,
-        editable: false,
+
+        // ★ 启用拖拽和缩放调整时间
+        editable: true,
+        eventStartEditable: true,
+        eventDurationEditable: true,
+        eventResizableFromStart: true,
         selectable: true,
         selectMirror: true,
+
+        // 事件交互回调
         select: handleDateSelect,
         eventClick: handleEventClick,
+        eventDrop: handleEventDrop,
+        eventResize: handleEventResize,
+
+        // 事件数据源
         events: fetchEvents,
         eventDidMount: handleEventMount,
         datesSet: handleDatesChange,
+
+        // 拖拽时显示详细时间提示
+        dragScroll: true,
+        dragRevertDuration: 300,
     });
 
     calendar.render();
@@ -189,30 +249,42 @@ async function fetchEvents(info, successCallback, failureCallback) {
         const tasks = await apiGetTasks(startStr, endStr);
 
         const events = tasks.map(task => {
-            // 事件标题：带负责人前缀
-            const displayTitle = task.assignee ? `[${task.assignee}] ${task.title}` : task.title;
+            const assignee = task.assignee || '';
+            const displayTitle = assignee ? `[${assignee}] ${task.title}` : task.title;
+
+            // 多人模式下用人员专属颜色，否则用分类颜色
+            let bgColor = task.color || CATEGORY_COLORS[task.category] || CATEGORY_COLORS.other;
+            if (selectedAssignees.length > 0 && assignee && assigneeColorMap[assignee]) {
+                bgColor = assigneeColorMap[assignee];
+            }
+
+            const isRecurringInstance = task.is_recurring_instance;
 
             return {
                 id: task.id,
                 title: displayTitle,
                 start: task.start_time,
                 end: task.end_time,
-                backgroundColor: task.color || CATEGORY_COLORS[task.category] || CATEGORY_COLORS.other,
-                borderColor: task.color || CATEGORY_COLORS[task.category] || CATEGORY_COLORS.other,
+                backgroundColor: bgColor,
+                borderColor: bgColor,
+                textColor: '#fff',
+                editable: !isRecurringInstance,  // 重复实例不可拖拽
+                startEditable: !isRecurringInstance,
+                durationEditable: !isRecurringInstance,
                 extendedProps: {
                     description: task.description,
                     status: task.status,
                     category: task.category,
                     isRecurring: task.is_recurring,
-                    isRecurringInstance: task.is_recurring_instance,
+                    isRecurringInstance: isRecurringInstance,
                     recurrenceRule: task.recurrence_rule,
                     templateId: task.template_id,
-                    assignee: task.assignee || '',
+                    assignee: assignee,
                     priority: task.priority || 'medium',
                     tags: task.tags || [],
                 },
                 classNames: [
-                    task.is_recurring || task.is_recurring_instance ? 'recurring-event' : '',
+                    task.is_recurring || isRecurringInstance ? 'recurring-event' : '',
                     'priority-' + (task.priority || 'medium'),
                 ].filter(Boolean),
             };
@@ -226,49 +298,199 @@ async function fetchEvents(info, successCallback, failureCallback) {
 }
 
 /**
- * 事件渲染后添加冲突样式
+ * 事件渲染回调：为重复实例添加提示
  */
 function handleEventMount(info) {
-    // 冲突标记将在 loadConflicts 中统一处理
+    if (info.event.extendedProps.isRecurringInstance) {
+        info.el.title = '重复任务实例（拖拽以编辑模板）';
+    }
+}
+
+// ============================================================
+// ★ 拖拽调整任务时间
+// ============================================================
+
+/**
+ * 拖拽事件完成时调用
+ */
+async function handleEventDrop(dropInfo) {
+    const event = dropInfo.event;
+    const taskId = event.id;
+
+    // 跳过重复任务实例（它们有虚拟 ID 如 rec_123_20240706...）
+    if (String(taskId).startsWith('rec_')) {
+        dropInfo.revert();
+        showToast('重复任务实例不可直接拖拽，请编辑模板', 'warning');
+        return;
+    }
+
+    // 跳过未实际变更的拖拽
+    if (dropInfo.delta.milliseconds === 0) return;
+
+    const newStart = event.start;
+    const newEnd = event.end;
+
+    if (!newStart || !newEnd) {
+        dropInfo.revert();
+        return;
+    }
+
+    try {
+        const startStr = newStart.toISOString().replace('T', ' ').substring(0, 19);
+        const endStr = newEnd.toISOString().replace('T', ' ').substring(0, 19);
+
+        await apiSaveTaskById(taskId, {
+            start_time: startStr,
+            end_time: endStr,
+        });
+
+        showToast('任务时间已更新', 'success');
+
+        // 刷新冲突检测
+        const calStart = calendar.view.activeStart;
+        const calEnd = calendar.view.activeEnd;
+        if (calStart && calEnd) {
+            loadConflicts(calStart.toISOString(), calEnd.toISOString());
+        }
+
+        // 日视图下刷新空闲时间
+        if (calendar.view.type === 'timeGridDay') {
+            const dateStr = newStart.toISOString().substring(0, 10);
+            loadFreeTime(dateStr);
+        }
+
+        loadAssignees();
+    } catch (err) {
+        console.error('拖拽更新失败:', err);
+        dropInfo.revert();
+        showToast('更新失败: ' + err.message, 'error');
+    }
 }
 
 /**
- * 点击日历空白区域 — 创建任务
+ * 缩放事件完成时调用
  */
+async function handleEventResize(resizeInfo) {
+    const event = resizeInfo.event;
+    const taskId = event.id;
+
+    // 跳过重复任务实例
+    if (String(taskId).startsWith('rec_')) {
+        resizeInfo.revert();
+        showToast('重复任务实例不可缩放，请编辑模板', 'warning');
+        return;
+    }
+
+    const newStart = event.start;
+    const newEnd = event.end;
+
+    if (!newStart || !newEnd) {
+        resizeInfo.revert();
+        return;
+    }
+
+    try {
+        const startStr = newStart.toISOString().replace('T', ' ').substring(0, 19);
+        const endStr = newEnd.toISOString().replace('T', ' ').substring(0, 19);
+
+        await apiSaveTaskById(taskId, {
+            start_time: startStr,
+            end_time: endStr,
+        });
+
+        showToast('任务时长已更新', 'success');
+
+        const calStart = calendar.view.activeStart;
+        const calEnd = calendar.view.activeEnd;
+        if (calStart && calEnd) {
+            loadConflicts(calStart.toISOString(), calEnd.toISOString());
+        }
+
+        if (calendar.view.type === 'timeGridDay') {
+            loadFreeTime(newStart.toISOString().substring(0, 10));
+        }
+
+        loadAssignees();
+    } catch (err) {
+        console.error('缩放更新失败:', err);
+        resizeInfo.revert();
+        showToast('更新失败: ' + err.message, 'error');
+    }
+}
+
+/**
+ * 通过 ID 更新任务（仅更新提供的字段，保留其他字段不变）
+ */
+async function apiSaveTaskById(taskId, partialData) {
+    // 先获取完整任务数据
+    const res = await fetch(`${API_BASE}/tasks/${taskId}`);
+    const json = await res.json();
+    if (!json.success) throw new Error(json.error);
+
+    const fullTask = json.data;
+
+    // 合并字段
+    const updatedData = {
+        title: fullTask.title,
+        description: fullTask.description || '',
+        start_time: fullTask.start_time,
+        end_time: fullTask.end_time,
+        category: fullTask.category || 'work',
+        status: fullTask.status || 'pending',
+        priority: fullTask.priority || 'medium',
+        assignee: fullTask.assignee || '',
+        tags: fullTask.tags || [],
+        is_recurring: fullTask.is_recurring || 0,
+        recurrence_rule: fullTask.recurrence_rule || null,
+        ...partialData,
+    };
+
+    const putRes = await fetch(`${API_BASE}/tasks/${taskId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedData),
+    });
+    const putJson = await putRes.json();
+    if (!putJson.success) throw new Error(putJson.error);
+    return putJson.data;
+}
+
+// ============================================================
+// 日历交互回调
+// ============================================================
+
 function handleDateSelect(selectInfo) {
     pendingStartTime = isoToInput(selectInfo.startStr);
     pendingEndTime = isoToInput(selectInfo.endStr);
     openTaskModal(null);
 }
 
-/**
- * 点击已有事件 — 编辑任务
- */
 function handleEventClick(clickInfo) {
     const taskId = clickInfo.event.id;
-
-    // 如果是重复任务实例，打开模板
     const props = clickInfo.event.extendedProps;
+
     if (props.isRecurringInstance && props.templateId) {
         openTaskModal(props.templateId);
+    } else if (String(taskId).startsWith('rec_')) {
+        showToast('请通过模板编辑重复任务', 'info');
     } else {
         openTaskModal(taskId);
     }
 }
 
-/**
- * 日期范围变化时刷新冲突和空闲时间
- */
 function handleDatesChange(dateInfo) {
-    loadConflicts(dateInfo.startStr, dateInfo.endStr);
+    const startStr = dateInfo.startStr;
+    const endStr = dateInfo.endStr;
+    loadConflicts(startStr, endStr);
 
-    // 日视图时加载空闲时间
     if (dateInfo.view.type === 'timeGridDay') {
-        loadFreeTime(dateInfo.startStr.substring(0, 10));
+        loadFreeTime(startStr.substring(0, 10));
     } else {
-        // 周视图时清空空闲时间
         $('#freetime-list').innerHTML = '<p class="empty-hint">切换到日视图查看空闲时段</p>';
     }
+
+    // 更新比较面板摘要
+    updateCompareSummary();
 }
 
 // ============================================================
@@ -289,7 +511,7 @@ async function loadConflicts(startStr, endStr) {
         } else {
             listEl.innerHTML = data.conflicts.map(c => `
                 <div class="conflict-item">
-                    <div class="task-names">"${c.task1.title}" ⚡ "${c.task2.title}"</div>
+                    <div class="task-names">"${escapeHtml(c.task1.title)}" ⚡ "${escapeHtml(c.task2.title)}"</div>
                     <div class="overlap-info">
                         重叠 ${c.overlap_minutes} 分钟<br>
                         ${formatDisplay(c.overlap_start)} ~ ${formatDisplay(c.overlap_end)}
@@ -298,7 +520,6 @@ async function loadConflicts(startStr, endStr) {
             `).join('');
         }
 
-        // 在日历上标记冲突事件
         markConflictEvents(data.conflicts);
     } catch (err) {
         console.error('加载冲突失败:', err);
@@ -308,24 +529,25 @@ async function loadConflicts(startStr, endStr) {
 function markConflictEvents(conflicts) {
     if (!calendar) return;
 
-    // 清除所有冲突标记
     calendar.getEvents().forEach(event => {
-        event.setProp('classNames', event.extendedProps.isRecurring || event.extendedProps.isRecurringInstance ? ['recurring-event'] : []);
+        const base = [];
+        if (event.extendedProps.isRecurring || event.extendedProps.isRecurringInstance) {
+            base.push('recurring-event');
+        }
+        base.push('priority-' + (event.extendedProps.priority || 'medium'));
+        event.setProp('classNames', base);
     });
 
-    // 收集冲突的任务 ID
     const conflictIds = new Set();
     conflicts.forEach(c => {
         conflictIds.add(String(c.task1.id));
         conflictIds.add(String(c.task2.id));
     });
 
-    // 添加冲突样式
     conflictIds.forEach(id => {
         const event = calendar.getEventById(id);
         if (event) {
-            const classes = event.classNames.concat(['conflict-event']);
-            event.setProp('classNames', classes);
+            event.setProp('classNames', [...event.classNames, 'conflict-event']);
         }
     });
 }
@@ -342,13 +564,13 @@ async function loadFreeTime(dateStr) {
             listEl.innerHTML = '<p class="empty-hint">当天无空闲时段</p>';
         } else {
             listEl.innerHTML = `
-                <div style="margin-bottom:8px;font-weight:600;color:var(--primary);">
-                    今日空闲合计: ${data.total_free_display}
+                <div style="margin-bottom:8px;font-weight:600;color:var(--success);">
+                    今日空闲合计: ${escapeHtml(data.total_free_display)}
                 </div>
                 ${data.free_slots.map(s => `
                     <div class="freetime-item">
                         <div class="time-range">${formatDisplay(s.start)} ~ ${formatDisplay(s.end)}</div>
-                        <div class="duration">时长: ${s.duration_display}</div>
+                        <div class="duration">时长: ${escapeHtml(s.duration_display)}</div>
                     </div>
                 `).join('')}
             `;
@@ -359,7 +581,7 @@ async function loadFreeTime(dateStr) {
 }
 
 // ============================================================
-// 人员列表加载
+// ★ 人员多选下拉
 // ============================================================
 async function loadAssignees() {
     try {
@@ -367,22 +589,281 @@ async function loadAssignees() {
         const json = await res.json();
         if (!json.success) return;
 
-        const assignees = json.data;
+        allAssignees = json.data;
 
-        // 更新筛选下拉框
-        const filter = $('#assignee-filter');
-        const currentValue = filter.value;
-        filter.innerHTML = '<option value="__all__">👥 全部人员</option>';
-        assignees.forEach(a => {
-            filter.innerHTML += `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`;
-        });
-        filter.value = currentValue;
+        // 更新多选下拉
+        renderAssigneeDropdown();
 
         // 更新表单 datalist
         const datalist = $('#assignee-list');
-        datalist.innerHTML = assignees.map(a => `<option value="${escapeHtml(a)}">`).join('');
+        datalist.innerHTML = allAssignees.map(a => `<option value="${escapeHtml(a)}">`).join('');
     } catch (err) {
         console.error('加载人员列表失败:', err);
+    }
+}
+
+function renderAssigneeDropdown() {
+    const container = $('#assignee-options');
+    if (!container) return;
+
+    let html = '';
+    allAssignees.forEach((name, idx) => {
+        const color = ASSIGNEE_COLORS[idx % ASSIGNEE_COLORS.length];
+        const checked = selectedAssignees.includes(name) ? 'checked' : '';
+        html += `
+            <label class="person-option">
+                <input type="checkbox" value="${escapeHtml(name)}" ${checked} class="assignee-cb">
+                <span class="color-dot" style="background:${color};box-shadow:0 0 6px ${color};"></span>
+                <span>${escapeHtml(name)}</span>
+            </label>
+        `;
+    });
+    container.innerHTML = html;
+
+    // 更新"全部"复选框状态
+    const selectAllCb = $('#assignee-select-all');
+    if (selectAllCb) {
+        selectAllCb.checked = selectedAssignees.length === 0;
+    }
+
+    // 更新触发按钮文字
+    updateAssigneeTriggerText();
+
+    // 绑定事件
+    bindAssigneeDropdownEvents();
+}
+
+function updateAssigneeTriggerText() {
+    const triggerText = $('#assignee-trigger-text');
+    if (!triggerText) return;
+
+    if (selectedAssignees.length === 0) {
+        triggerText.textContent = '👥 全部人员';
+    } else if (selectedAssignees.length === 1) {
+        triggerText.textContent = `👤 ${selectedAssignees[0]}`;
+    } else {
+        triggerText.textContent = `👥 ${selectedAssignees.length}人`;
+    }
+}
+
+function bindAssigneeDropdownEvents() {
+    // "全部"复选框
+    const selectAllCb = $('#assignee-select-all');
+    if (selectAllCb) {
+        selectAllCb.onchange = () => {
+            if (selectAllCb.checked) {
+                selectedAssignees = [];
+                updateAssigneeColorMap();
+                renderAssigneeDropdown();
+                if (calendar) calendar.refetchEvents();
+                updateCompareSummary();
+            }
+        };
+    }
+
+    // 人员复选框
+    $$('.assignee-cb').forEach(cb => {
+        cb.onchange = () => {
+            const name = cb.value;
+            if (cb.checked) {
+                if (!selectedAssignees.includes(name)) {
+                    selectedAssignees.push(name);
+                }
+            } else {
+                selectedAssignees = selectedAssignees.filter(n => n !== name);
+            }
+
+            // 如果选中了人员，取消"全部"
+            const selectAll = $('#assignee-select-all');
+            if (selectAll && selectedAssignees.length > 0) {
+                selectAll.checked = false;
+            }
+
+            updateAssigneeColorMap();
+            updateAssigneeTriggerText();
+
+            // 刷新数据
+            if (calendar) calendar.refetchEvents();
+            updateCompareSummary();
+        };
+    });
+}
+
+function updateAssigneeColorMap() {
+    assigneeColorMap = {};
+    selectedAssignees.forEach((name, idx) => {
+        assigneeColorMap[name] = ASSIGNEE_COLORS[idx % ASSIGNEE_COLORS.length];
+    });
+}
+
+// ============================================================
+// ★ 人员比较功能
+// ============================================================
+
+/**
+ * 更新侧边栏比较摘要
+ */
+async function updateCompareSummary() {
+    const panel = $('#panel-compare-summary');
+    const summaryEl = $('#compare-summary');
+    if (!panel || !summaryEl) return;
+
+    if (selectedAssignees.length < 2) {
+        panel.style.display = 'none';
+        return;
+    }
+
+    panel.style.display = 'block';
+
+    // 获取当前视图日期
+    const currentDate = calendar
+        ? calendar.getDate().toISOString().substring(0, 10)
+        : new Date().toISOString().substring(0, 10);
+
+    try {
+        const data = await apiCompare(selectedAssignees, currentDate);
+        summaryEl.innerHTML = data.assignees.map(p => `
+            <div class="compare-person-row">
+                <div class="person-color" style="background:${p.color};box-shadow:0 0 8px ${p.color};"></div>
+                <div class="person-info">
+                    <div class="person-name">${escapeHtml(p.name)}</div>
+                    <div class="person-stats">
+                        ${p.task_count}个任务 · 忙碌${p.busy_minutes}分钟 · 空闲${p.free_minutes}分钟
+                    </div>
+                </div>
+            </div>
+        `).join('');
+    } catch (err) {
+        console.error('加载比较数据失败:', err);
+        summaryEl.innerHTML = '<p class="empty-hint">加载失败</p>';
+    }
+}
+
+/**
+ * 打开比较模态框
+ */
+async function openCompareModal() {
+    // 如果尚未选择人员，提示用户
+    if (selectedAssignees.length === 0 && allAssignees.length === 0) {
+        showToast('暂无人员数据，请先创建带负责人的任务', 'warning');
+        return;
+    }
+
+    $('#compare-overlay').style.display = 'flex';
+
+    // 设置默认日期为当前视图日期
+    const defaultDate = calendar
+        ? calendar.getDate().toISOString().substring(0, 10)
+        : new Date().toISOString().substring(0, 10);
+    $('#compare-date').value = defaultDate;
+
+    await refreshCompareTimeline();
+}
+
+function closeCompareModal() {
+    $('#compare-overlay').style.display = 'none';
+}
+
+/**
+ * 刷新比较时间线
+ */
+async function refreshCompareTimeline() {
+    const dateStr = $('#compare-date').value;
+    const timelineEl = $('#compare-timeline');
+
+    if (!dateStr) {
+        timelineEl.innerHTML = '<p class="empty-hint">请选择日期</p>';
+        return;
+    }
+
+    // 使用当前选中的人员；若未选择则使用全部
+    let compareList = selectedAssignees.length > 0 ? [...selectedAssignees] : [...allAssignees];
+    if (compareList.length === 0) {
+        timelineEl.innerHTML = '<p class="empty-hint">暂无人员数据，请先创建带负责人的任务</p>';
+        return;
+    }
+
+    // 限制最多比较 8 人
+    if (compareList.length > 8) {
+        compareList = compareList.slice(0, 8);
+    }
+
+    try {
+        const data = await apiCompare(compareList, dateStr);
+
+        const WORK_START = 8;   // 08:00
+        const WORK_END = 20;    // 20:00
+        const totalMinutes = (WORK_END - WORK_START) * 60;
+
+        // 构建时间标签
+        const hourLabels = [];
+        for (let h = WORK_START; h <= WORK_END; h++) {
+            hourLabels.push(`${String(h).padStart(2, '0')}:00`);
+        }
+
+        let html = `
+            <div class="compare-timeline-header">
+                <div class="compare-timeline-time-labels">
+                    ${hourLabels.map(l => `<div class="compare-timeline-time-label">${l}</div>`).join('')}
+                </div>
+            </div>
+        `;
+
+        data.assignees.forEach(person => {
+            html += `
+                <div class="compare-person-timeline">
+                    <div class="compare-person-label">
+                        <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${person.color};margin-right:6px;box-shadow:0 0 6px ${person.color};"></span>
+                        ${escapeHtml(person.name)}
+                    </div>
+                    <div class="compare-person-bar">
+            `;
+
+            // 渲染任务块
+            person.tasks.forEach(task => {
+                const startDt = new Date(task.start_time);
+                const endDt = new Date(task.end_time);
+
+                // 计算分钟位置
+                const startMinutes = (startDt.getHours() * 60 + startDt.getMinutes()) - WORK_START * 60;
+                const endMinutes = (endDt.getHours() * 60 + endDt.getMinutes()) - WORK_START * 60;
+                const durationMinutes = Math.max(endMinutes - startMinutes, 5);
+
+                const leftPct = Math.max(0, (startMinutes / totalMinutes) * 100);
+                const widthPct = Math.max(1, (durationMinutes / totalMinutes) * 100);
+
+                html += `
+                    <div class="compare-task-block"
+                         style="left:${leftPct}%;width:${widthPct}%;background:${person.color};"
+                         title="${escapeHtml(task.title)} — ${formatTimeOnly(task.start_time)}~${formatTimeOnly(task.end_time)}">
+                    </div>
+                `;
+            });
+
+            html += `
+                    </div>
+                </div>
+            `;
+        });
+
+        // 图例
+        if (data.assignees.length > 0) {
+            html += `
+                <div class="compare-legend">
+                    ${data.assignees.map(p => `
+                        <div class="compare-legend-item">
+                            <span class="compare-legend-dot" style="background:${p.color};"></span>
+                            ${escapeHtml(p.name)} (${p.task_count}项, 忙碌${p.busy_minutes}min)
+                        </div>
+                    `).join('')}
+                </div>
+            `;
+        }
+
+        timelineEl.innerHTML = html;
+    } catch (err) {
+        console.error('加载比较时间线失败:', err);
+        timelineEl.innerHTML = '<p class="empty-hint">加载失败: ' + err.message + '</p>';
     }
 }
 
@@ -396,7 +877,6 @@ function getActiveTagFilters() {
 }
 
 function initTagSelector() {
-    // 表单标签 chip 点击切换
     $$('#tag-selector .tag-chip').forEach(chip => {
         chip.addEventListener('click', () => {
             const cb = chip.querySelector('input');
@@ -405,7 +885,6 @@ function initTagSelector() {
         });
     });
 
-    // 自定义标签输入（回车创建）
     $('#tag-custom-input').addEventListener('keydown', (e) => {
         if (e.key === 'Enter') {
             e.preventDefault();
@@ -417,13 +896,11 @@ function initTagSelector() {
         }
     });
 
-    // 侧边栏筛选芯片
     $$('#tag-filter .tag-chip').forEach(chip => {
         chip.addEventListener('click', () => {
             const cb = chip.querySelector('input');
             cb.checked = !cb.checked;
             chip.classList.toggle('active', cb.checked);
-            // 刷新日历以应用筛选
             if (calendar) calendar.refetchEvents();
         });
     });
@@ -449,14 +926,12 @@ function getSelectedTags() {
 }
 
 function setSelectedTags(tags) {
-    // 清除所有选中
     $$('#tag-selector .tag-chip').forEach(chip => {
         const cb = chip.querySelector('input');
         cb.checked = false;
         chip.classList.remove('active');
     });
 
-    // 删除所有自定义 chip（保留预定义）
     $$('#tag-selector .tag-chip').forEach(chip => {
         const tagVal = chip.dataset.tag;
         if (tagVal !== '工作' && tagVal !== '生活') {
@@ -491,7 +966,6 @@ function openTaskModal(taskId) {
         modalTitle.textContent = '新建任务';
         $('#btn-delete-task').style.display = 'none';
         resetForm();
-        // 使用预设时间
         if (pendingStartTime) {
             $('#task-start').value = pendingStartTime;
             $('#task-end').value = pendingEndTime;
@@ -548,7 +1022,6 @@ async function loadTaskToForm(taskId) {
         $('#task-assignee').value = task.assignee || '';
         setSelectedTags(task.tags || []);
 
-        // 重复设置
         if (task.is_recurring && task.recurrence_rule) {
             $('#task-recurring').checked = true;
             $('#recurring-options').style.display = 'block';
@@ -560,7 +1033,6 @@ async function loadTaskToForm(taskId) {
             $('#recur-interval').value = rule.interval || 1;
             $('#recur-end-date').value = rule.end_date ? rule.end_date.substring(0, 10) : '';
 
-            // 设置星期几
             if (rule.days_of_week) {
                 $$('#day-selector input').forEach(cb => {
                     cb.checked = rule.days_of_week.includes(parseInt(cb.value));
@@ -571,12 +1043,11 @@ async function loadTaskToForm(taskId) {
                 $('#recur-month-days').value = rule.days_of_month.join(',');
             }
 
-            // 显示/隐藏对应选项
             handleRecurFrequencyChange();
         }
     } catch (err) {
         console.error('加载任务详情失败:', err);
-        alert('加载任务详情失败: ' + err.message);
+        showToast('加载任务详情失败: ' + err.message, 'error');
     }
 }
 
@@ -586,15 +1057,15 @@ async function saveTask() {
     const endTime = $('#task-end').value;
 
     if (!title) {
-        alert('请输入任务标题');
+        showToast('请输入任务标题', 'warning');
         return;
     }
     if (!startTime || !endTime) {
-        alert('请设置开始和结束时间');
+        showToast('请设置开始和结束时间', 'warning');
         return;
     }
     if (startTime >= endTime) {
-        alert('结束时间必须晚于开始时间');
+        showToast('结束时间必须晚于开始时间', 'warning');
         return;
     }
 
@@ -612,7 +1083,6 @@ async function saveTask() {
         is_recurring: $('#task-recurring').checked ? 1 : 0,
     };
 
-    // 处理重复规则
     if (taskData.is_recurring) {
         const rule = {
             frequency: $('#recur-frequency').value,
@@ -625,7 +1095,7 @@ async function saveTask() {
                 rule.days_of_week.push(parseInt(cb.value));
             });
             if (rule.days_of_week.length === 0) {
-                alert('请选择至少一个重复日');
+                showToast('请选择至少一个重复日', 'warning');
                 return;
             }
         }
@@ -636,7 +1106,7 @@ async function saveTask() {
                 rule.days_of_month = daysStr.split(',').map(s => parseInt(s.trim())).filter(n => !isNaN(n));
             }
             if (!rule.days_of_month || rule.days_of_month.length === 0) {
-                alert('请输入每月重复的日期');
+                showToast('请输入每月重复的日期', 'warning');
                 return;
             }
         }
@@ -652,22 +1122,19 @@ async function saveTask() {
     }
 
     try {
-        // 保存前检查冲突
         const conflictCheck = await checkTaskConflicts(taskData);
         if (conflictCheck.hasConflict) {
-            // 阻止直接保存，显示冲突确认按钮
             pendingConflictTaskData = taskData;
             $('#conflict-alert').style.display = 'block';
             $('#conflict-alert-text').textContent = conflictCheck.message;
             $('#conflict-actions').style.display = 'flex';
             $('#btn-save').style.display = 'none';
-            return;  // 等待用户决策
+            return;
         }
 
-        // 无冲突：直接保存
         await doSaveTask(taskData);
     } catch (err) {
-        alert('保存失败: ' + err.message);
+        showToast('保存失败: ' + err.message, 'error');
     }
 }
 
@@ -676,9 +1143,10 @@ async function doSaveTask(taskData) {
         await apiSaveTask(taskData);
         closeTaskModal();
         calendar.refetchEvents();
-        loadAssignees();  // 刷新人员列表
+        loadAssignees();
+        showToast('任务保存成功', 'success');
     } catch (err) {
-        alert('保存失败: ' + err.message);
+        showToast('保存失败: ' + err.message, 'error');
     }
 }
 
@@ -701,9 +1169,6 @@ function hideConflictBlock() {
     $('#btn-save').style.display = 'inline-flex';
 }
 
-/**
- * 保存前检查与已有任务的冲突
- */
 async function checkTaskConflicts(taskData) {
     try {
         const startDate = taskData.start_time.substring(0, 10);
@@ -714,7 +1179,6 @@ async function checkTaskConflicts(taskData) {
         const newEnd = new Date(taskData.end_time);
 
         for (const c of conflicts.conflicts) {
-            // 如果是编辑模式，跳过与自身的冲突
             if (editingTaskId && (String(c.task1.id) === String(editingTaskId) || String(c.task2.id) === String(editingTaskId))) {
                 continue;
             }
@@ -740,8 +1204,10 @@ async function deleteCurrentTask() {
         await apiDeleteTask(editingTaskId);
         closeTaskModal();
         calendar.refetchEvents();
+        loadAssignees();
+        showToast('任务已删除', 'info');
     } catch (err) {
-        alert('删除失败: ' + err.message);
+        showToast('删除失败: ' + err.message, 'error');
     }
 }
 
@@ -790,14 +1256,13 @@ async function loadHistory(page) {
             }).join('');
         }
 
-        // 分页
         const pagEl = $('#history-pagination');
         pagEl.innerHTML = '';
         for (let p = 1; p <= data.total_pages; p++) {
             const btn = document.createElement('button');
             btn.textContent = p;
             btn.className = 'btn ' + (p === page ? 'btn-primary' : 'btn-outline');
-            btn.style.padding = '4px 10px';
+            btn.style.padding = '4px 12px';
             btn.onclick = () => loadHistory(p);
             pagEl.appendChild(btn);
         }
@@ -807,17 +1272,11 @@ async function loadHistory(page) {
     }
 }
 
-function escapeHtml(str) {
-    const div = document.createElement('div');
-    div.textContent = str;
-    return div.innerHTML;
-}
-
 // ============================================================
 // 事件绑定
 // ============================================================
 function bindEvents() {
-    // 新建任务按钮
+    // 新建任务
     $('#btn-new-task').addEventListener('click', () => openTaskModal(null));
 
     // 关闭模态框
@@ -831,19 +1290,12 @@ function bindEvents() {
     $('#btn-save').addEventListener('click', saveTask);
     $('#btn-delete-task').addEventListener('click', deleteCurrentTask);
 
-    // 重复任务开关
+    // 重复任务
     $('#task-recurring').addEventListener('change', (e) => {
         $('#recurring-options').style.display = e.target.checked ? 'block' : 'none';
         if (e.target.checked) handleRecurFrequencyChange();
     });
-
-    // 重复频率切换
     $('#recur-frequency').addEventListener('change', handleRecurFrequencyChange);
-
-    // 分类切换时更新颜色预览
-    $('#task-category').addEventListener('change', (e) => {
-        // 可在保存时自动使用分类颜色
-    });
 
     // 变更日志
     $('#btn-history').addEventListener('click', openHistoryModal);
@@ -852,20 +1304,40 @@ function bindEvents() {
         if (e.target === $('#history-overlay')) closeHistoryModal();
     });
 
-    // 冲突确认按钮
+    // 冲突确认
     $('#btn-conflict-force').addEventListener('click', confirmConflictSave);
     $('#btn-conflict-cancel').addEventListener('click', cancelConflictSave);
 
-    // 人员筛选器
-    $('#assignee-filter').addEventListener('change', () => {
-        if (calendar) calendar.refetchEvents();
+    // ★ 人员多选下拉开关
+    $('#assignee-trigger').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const ms = $('#assignee-multiselect');
+        ms.classList.toggle('open');
     });
 
-    // ESC 关闭模态框
+    // 点击外部关闭下拉
+    document.addEventListener('click', (e) => {
+        const ms = $('#assignee-multiselect');
+        if (ms && !ms.contains(e.target)) {
+            ms.classList.remove('open');
+        }
+    });
+
+    // ★ 人员比较
+    $('#btn-compare').addEventListener('click', openCompareModal);
+    $('#btn-close-compare').addEventListener('click', closeCompareModal);
+    $('#compare-overlay').addEventListener('click', (e) => {
+        if (e.target === $('#compare-overlay')) closeCompareModal();
+    });
+    $('#btn-compare-refresh').addEventListener('click', refreshCompareTimeline);
+
+    // ESC 关闭
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             if ($('#modal-overlay').style.display === 'flex') closeTaskModal();
             if ($('#history-overlay').style.display === 'flex') closeHistoryModal();
+            if ($('#compare-overlay').style.display === 'flex') closeCompareModal();
+            $('#assignee-multiselect').classList.remove('open');
         }
     });
 }
@@ -878,7 +1350,8 @@ function init() {
     bindEvents();
     loadAssignees();
     initTagSelector();
-    console.log('📋 个人工作安排软件已就绪');
+    updateAssigneeColorMap();
+    console.log('📋 个人工作安排软件 v2.2 已就绪');
 }
 
 document.addEventListener('DOMContentLoaded', init);

@@ -12,19 +12,38 @@
     <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
+    <!-- Toast 通知容器 -->
+    <div class="toast-container" id="toast-container"></div>
+
     <!-- 顶部导航栏 -->
     <header class="app-header">
         <div class="header-left">
-            <h1 class="app-title">📋 个人工作安排</h1>
+            <h1 class="app-title">
+                <span class="logo-dot"></span>
+                工作安排
+            </h1>
         </div>
         <div class="header-right">
-            <div class="assignee-filter" id="assignee-filter-wrapper">
-                <select id="assignee-filter" class="form-input filter-select">
-                    <option value="__all__">👥 全部人员</option>
-                </select>
+            <!-- 人员多选下拉 -->
+            <div class="multi-select" id="assignee-multiselect">
+                <div class="multi-select-trigger" id="assignee-trigger">
+                    <span id="assignee-trigger-text">👥 全部人员</span>
+                    <span class="arrow">▼</span>
+                </div>
+                <div class="multi-select-dropdown" id="assignee-dropdown">
+                    <label class="select-all-option">
+                        <input type="checkbox" id="assignee-select-all" checked>
+                        <span>全部人员</span>
+                    </label>
+                    <div id="assignee-options"></div>
+                </div>
             </div>
+
+            <button class="btn btn-accent" id="btn-compare" title="人员时间比较">
+                ⚖️ 比较
+            </button>
             <button class="btn btn-primary" id="btn-new-task">+ 新建任务</button>
-            <button class="btn btn-outline" id="btn-history">📜 变更日志</button>
+            <button class="btn btn-outline" id="btn-history">📜 日志</button>
         </div>
     </header>
 
@@ -48,6 +67,14 @@
                 </div>
             </div>
 
+            <!-- 多人比较摘要面板 -->
+            <div class="panel panel-compare" id="panel-compare-summary" style="display:none;">
+                <h3 class="panel-title">⚖️ 人员对比摘要</h3>
+                <div class="panel-body" id="compare-summary">
+                    <p class="empty-hint">选择多人查看比较</p>
+                </div>
+            </div>
+
             <!-- 标签筛选面板 -->
             <div class="panel panel-tags" id="panel-tags">
                 <h3 class="panel-title">🏷️ 标签筛选</h3>
@@ -67,10 +94,10 @@
             <div class="panel panel-legend">
                 <h3 class="panel-title">分类图例</h3>
                 <div class="panel-body">
-                    <div class="legend-item"><span class="legend-dot" style="background:#4A90D9"></span> 工作</div>
-                    <div class="legend-item"><span class="legend-dot" style="background:#E85D75"></span> 会议</div>
-                    <div class="legend-item"><span class="legend-dot" style="background:#50C878"></span> 个人</div>
-                    <div class="legend-item"><span class="legend-dot" style="background:#8E8E93"></span> 其他</div>
+                    <div class="legend-item"><span class="legend-dot" style="background:#3388ff;color:#3388ff"></span> 工作</div>
+                    <div class="legend-item"><span class="legend-dot" style="background:#f87171;color:#f87171"></span> 会议</div>
+                    <div class="legend-item"><span class="legend-dot" style="background:#34d399;color:#34d399"></span> 个人</div>
+                    <div class="legend-item"><span class="legend-dot" style="background:#94a3b8;color:#94a3b8"></span> 其他</div>
                 </div>
             </div>
         </aside>
@@ -240,6 +267,31 @@
                     <p class="empty-hint">加载中...</p>
                 </div>
                 <div class="history-pagination" id="history-pagination"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 人员比较模态框 -->
+    <div class="modal-overlay" id="compare-overlay" style="display:none;">
+        <div class="modal modal-large" id="compare-modal">
+            <div class="modal-header">
+                <h2>⚖️ 人员时间比较</h2>
+                <button class="btn-close" id="btn-close-compare">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="compare-modal-body">
+                    <div class="compare-date-selector">
+                        <label style="font-size:13px;font-weight:600;color:var(--text-secondary);">日期：</label>
+                        <input type="date" id="compare-date">
+                        <button class="btn btn-primary btn-sm" id="btn-compare-refresh">刷新</button>
+                    </div>
+                    <div style="font-size:12px;color:var(--text-muted);">
+                        提示：请在顶部人员下拉中选择要比较的人员（可多选），然后点击刷新查看日程对比。
+                    </div>
+                    <div class="compare-timeline" id="compare-timeline">
+                        <p class="empty-hint">请选择人员并点击刷新</p>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
