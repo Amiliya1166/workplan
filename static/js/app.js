@@ -46,6 +46,9 @@ let allAssignees = [];
 /** 人员 → 颜色映射 */
 let assigneeColorMap = {};
 
+/** 全局已知标签集合（用于同步侧边栏筛选面板） */
+let allKnownTags = new Set(['工作', '生活']);
+
 // ============================================================
 // DOM 引用
 // ============================================================
@@ -247,6 +250,14 @@ async function fetchEvents(info, successCallback, failureCallback) {
         const endStr = info.endStr.substring(0, 10);
 
         const tasks = await apiGetTasks(startStr, endStr);
+
+        // ★ 收集所有任务的标签，同步到侧边栏筛选面板
+        tasks.forEach(task => {
+            (task.tags || []).forEach(tag => {
+                if (tag && typeof tag === 'string') allKnownTags.add(tag);
+            });
+        });
+        rebuildTagFilter();
 
         const events = tasks.map(task => {
             const assignee = task.assignee || '';
@@ -877,46 +888,117 @@ function getActiveTagFilters() {
 }
 
 function initTagSelector() {
+    // === 任务表单中的标签选择器 ===
     $$('#tag-selector .tag-chip').forEach(chip => {
-        chip.addEventListener('click', () => {
+        chip.addEventListener('click', (e) => {
+            e.preventDefault(); // ★ 阻止浏览器默认的 label 切换行为，手动控制
             const cb = chip.querySelector('input');
             cb.checked = !cb.checked;
             chip.classList.toggle('active', cb.checked);
         });
     });
 
-    $('#tag-custom-input').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            const val = e.target.value.trim();
-            if (val && !document.querySelector(`#tag-selector [data-tag="${escapeHtml(val)}"]`)) {
-                addTagChip(val, true);
+    // 自定义标签输入框（任务表单内）
+    const tagCustomInput = $('#tag-custom-input');
+    if (tagCustomInput) {
+        tagCustomInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const val = e.target.value.trim();
+                if (val) {
+                    // 检查是否已存在（按 data-tag 属性值匹配，避免 escapeHtml 差异）
+                    const exists = [...$$('#tag-selector .tag-chip')].some(
+                        chip => chip.dataset.tag === val
+                    );
+                    if (!exists) {
+                        addTagChip(val, true);
+                    }
+                }
+                e.target.value = '';
             }
-            e.target.value = '';
-        }
-    });
-
-    $$('#tag-filter .tag-chip').forEach(chip => {
-        chip.addEventListener('click', () => {
-            const cb = chip.querySelector('input');
-            cb.checked = !cb.checked;
-            chip.classList.toggle('active', cb.checked);
-            if (calendar) calendar.refetchEvents();
         });
-    });
+    }
+
+    // === 侧边栏标签筛选面板的自定义输入框 ===
+    const tagFilterInput = $('#tag-filter-input');
+    if (tagFilterInput) {
+        tagFilterInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const val = e.target.value.trim();
+                if (val) {
+                    allKnownTags.add(val);
+                    rebuildTagFilter();
+                }
+                e.target.value = '';
+            }
+        });
+    }
 }
 
 function addTagChip(tagName, checked) {
+    // 加入全局标签集合
+    allKnownTags.add(tagName);
+
     const chip = document.createElement('label');
     chip.className = 'tag-chip' + (checked ? ' active' : '');
     chip.dataset.tag = tagName;
     chip.innerHTML = `<input type="checkbox" value="${escapeHtml(tagName)}"${checked ? ' checked' : ''}> ${escapeHtml(tagName)}`;
-    chip.addEventListener('click', () => {
+    chip.addEventListener('click', (e) => {
+        e.preventDefault(); // ★ 阻止浏览器默认的 label 切换行为
         const cb = chip.querySelector('input');
         cb.checked = !cb.checked;
         chip.classList.toggle('active', cb.checked);
     });
     $('#tag-custom-input').before(chip);
+
+    // 同步更新侧边栏筛选面板
+    rebuildTagFilter();
+}
+
+/**
+ * 重建侧边栏标签筛选面板（从 allKnownTags 集合同步）
+ */
+function rebuildTagFilter() {
+    const filterContainer = $('#tag-filter');
+    if (!filterContainer) return;
+
+    // 记录当前激活的筛选标签
+    const activeTags = getActiveTagFilters();
+
+    // 移除所有旧的 tag-chip（保留自定义输入框）
+    filterContainer.querySelectorAll('.tag-chip').forEach(chip => chip.remove());
+
+    // 按默认标签优先排序
+    const sortedTags = [...allKnownTags].sort((a, b) => {
+        const aIsDefault = (a === '工作' || a === '生活') ? 0 : 1;
+        const bIsDefault = (b === '工作' || b === '生活') ? 0 : 1;
+        if (aIsDefault !== bIsDefault) return aIsDefault - bIsDefault;
+        return a.localeCompare(b, 'zh-CN');
+    });
+
+    const customInput = $('#tag-filter-input');
+
+    sortedTags.forEach(tag => {
+        const chip = document.createElement('label');
+        chip.className = 'tag-chip';
+        chip.dataset.tag = tag;
+
+        const isChecked = activeTags.includes(tag);
+        if (isChecked) chip.classList.add('active');
+
+        chip.innerHTML = `<input type="checkbox" value="${escapeHtml(tag)}"${isChecked ? ' checked' : ''}> ${escapeHtml(tag)}`;
+
+        chip.addEventListener('click', (e) => {
+            e.preventDefault(); // ★ 阻止浏览器默认的 label 切换行为
+            const cb = chip.querySelector('input');
+            cb.checked = !cb.checked;
+            chip.classList.toggle('active', cb.checked);
+            if (calendar) calendar.refetchEvents();
+        });
+
+        filterContainer.insertBefore(chip, customInput);
+    });
 }
 
 function getSelectedTags() {
@@ -926,12 +1008,14 @@ function getSelectedTags() {
 }
 
 function setSelectedTags(tags) {
+    // 第一步：取消所有已选中并移除 active 样式
     $$('#tag-selector .tag-chip').forEach(chip => {
         const cb = chip.querySelector('input');
         cb.checked = false;
         chip.classList.remove('active');
     });
 
+    // 第二步：移除非默认的自定义标签 chip（保留"工作""生活"）
     $$('#tag-selector .tag-chip').forEach(chip => {
         const tagVal = chip.dataset.tag;
         if (tagVal !== '工作' && tagVal !== '生活') {
@@ -939,8 +1023,12 @@ function setSelectedTags(tags) {
         }
     });
 
+    // 第三步：为任务已有的标签重新勾选（或新建 chip）
     (tags || []).forEach(tag => {
-        const chip = document.querySelector(`#tag-selector [data-tag="${escapeHtml(tag)}"]`);
+        // 使用 dataset 匹配而非 CSS 选择器，避免特殊字符转义问题
+        const chip = [...$$('#tag-selector .tag-chip')].find(
+            c => c.dataset.tag === tag
+        );
         if (chip) {
             chip.querySelector('input').checked = true;
             chip.classList.add('active');
@@ -1350,6 +1438,7 @@ function init() {
     bindEvents();
     loadAssignees();
     initTagSelector();
+    rebuildTagFilter();  // ★ 初始化侧边栏标签筛选面板
     updateAssigneeColorMap();
     console.log('📋 个人工作安排软件 v2.2 已就绪');
 }
